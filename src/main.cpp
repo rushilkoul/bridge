@@ -3,9 +3,11 @@
 #include <vector>
 #include <thread>
 #include <iostream>
+#include <term.h>
 #include "net/peer.hpp"
 
 static const int SIDEBAR_W = 28;
+static const int KEY_SHIFT_ENTER = KEY_MAX + 1;
 
 struct Windows {
     WINDOW* header;
@@ -20,13 +22,13 @@ static Windows create_windows(int rows, int cols) {
     w.rows = rows;
     w.cols = cols;
 
-    int main_h     = rows - 4;
+    int main_h     = rows - 6;
     int msg_w      = cols - SIDEBAR_W - 1;
 
     w.header   = newwin(2,    cols,    0,          0);
     w.sidebar  = newwin(main_h, SIDEBAR_W, 2,      0);
     w.messages = newwin(main_h, msg_w,  2,          SIDEBAR_W + 1);
-    w.input    = newwin(2,    cols,    rows - 2,   0);
+    w.input    = newwin(4,    cols,    rows - 4,   0);
 
     // apparently this fixes escape sequences. 
     // also probably use arrow keys to switch between peers
@@ -161,6 +163,11 @@ static void draw_input(WINDOW* win, const std::string& buf, int cols) {
     wrefresh(win);
 }
 
+static bool is_newline_input(int ch) {
+    // Ctrl+N is a fallback for terminals that do not support modified keys.
+    return ch == KEY_SHIFT_ENTER || ch == 14;
+}
+
 int main(int argc, char* argv[]) {
     if (argc < 2) {
         fprintf(stderr, "Usage: bridge <local_port>\n");
@@ -177,6 +184,12 @@ int main(int argc, char* argv[]) {
 
     // ncurses init
     initscr();
+    // Ask terminals that support the Kitty keyboard protocol to distinguish
+    // Shift+Enter from Enter, and teach ncurses the resulting CSI-u sequence.
+    define_key("\033[13;2u", KEY_SHIFT_ENTER);       // Kitty keyboard protocol
+    define_key("\033[27;2;13~", KEY_SHIFT_ENTER);    // xterm modifyOtherKeys
+    putp("\033[>1u");
+    putp("\033[>4;2m");
     cbreak();
     noecho();
     curs_set(1);
@@ -193,7 +206,7 @@ int main(int argc, char* argv[]) {
 
     getmaxyx(stdscr, rows, cols);
     Windows wins = create_windows(rows, cols);
-    wmove(wins.input, 1, 5);  // row 1 (input line), col 5 (after "You: ")
+    wmove(wins.input, 1, 5);  // first input row, after "You: "
     wrefresh(wins.input);  
 
 
@@ -263,7 +276,10 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 select_peer_and_connect(selected_peer_idx);
-            } else if (ch == '\n' || ch == KEY_ENTER) {
+            } else if (is_newline_input(ch)) {
+                std::lock_guard<std::mutex> lk(input_mutex);
+                input_buf += '\n';
+            } else if (ch == '\n' || ch == KEY_ENTER || ch == '\r') {
                 std::lock_guard<std::mutex> lk(input_mutex);
                 if (!input_buf.empty()) {
                     p.send_to(current_connection_idx, input_buf);
@@ -328,6 +344,8 @@ int main(int argc, char* argv[]) {
         napms(100); // 100ms sleep
     }
 
+    putp("\033[<u");
+    putp("\033[>4m");
     endwin();
     return 0;
 }

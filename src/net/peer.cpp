@@ -117,7 +117,9 @@ void Peer::handle_client(int client) {
                     }
             } else {
                 if (!peer_name.empty()) {
-                    std::string decrypted = decrypt(msg, encryption_key);
+                    std::string ciphertext;
+                    if (!decode_hex(msg, ciphertext)) continue;
+                    std::string decrypted = decrypt(ciphertext, encryption_key);
                     
                     {
                         std::lock_guard<std::mutex> lock(msg_mutex);
@@ -179,7 +181,7 @@ void Peer::send_to(int index, const std::string& msg) {
         std::lock_guard<std::mutex> lock(conn_mutex);
         if (index < 0 || index >= (int)connections.size()) return;
         
-        std::string encrypted = encrypt(msg, connections[index].shared_key);
+        std::string encrypted = encode_hex(encrypt(msg, connections[index].shared_key));
 
         send_message(connections[index].socket, encrypted + "\n");
         {
